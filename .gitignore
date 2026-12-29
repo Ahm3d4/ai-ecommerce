@@ -8,7 +8,23 @@
 # Backend Compiled Files & Binaries
 **/bin/
 **/obj/
+**/*-obj/
 .config/
+
+# Python Virtual Environments & Caches
+**/.venv/
+**/venv/
+**/__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.ipynb_checkpoints/
+
+# Environment Variables & Secrets
+**/.env
+**/.env.local
+**/.env.*.local
+!**/.env.example
 
 # User-Specific/OS Environment Files
 .DS_Store
@@ -22,3 +38,7 @@ Thumbs.db
 
 # ⚠️ SENSITIVE DEVELOPMENT LOGS/CREDS (Optional, if you wish to block local secrets later)
 # **/appsettings.Development.json
+
+# Extra local build folders & scratch notebooks
+**/*-bin/
+agent/hf.ipynb

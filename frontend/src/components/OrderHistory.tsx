@@ -1,6 +1,7 @@
 // 📁 src/components/OrderHistory.tsx
 import { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
+import { API_BASE_URL } from '../config';
 
 interface OrderItem {
   id: number;
@@ -16,6 +17,7 @@ interface Order {
   id: number;
   totalAmount: number;
   orderDate: string;
+  status: string;
   orderItems: OrderItem[];
 }
 
@@ -23,19 +25,34 @@ export const OrderHistory = () => {
   const { token } = useAuth();
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
+  const [currentPage, setCurrentPage] = useState(1);
+  const ordersPerPage = 3;
 
   useEffect(() => {
     if (!token) return;
 
-    fetch('http://localhost:5047/api/checkout/history', {
+    fetch(`${API_BASE_URL}/checkout/history`, {
       headers: {
         'Authorization': `Bearer ${token}`,
         'Content-Type': 'application/json'
       }
     })
-      .then(res => res.json())
+      .then(res => {
+        if (!res.ok) {
+          throw new Error(`Order history request failed with status ${res.status}`);
+        }
+
+        return res.json();
+      })
       .then(data => {
-        setOrders(data);
+        if (!Array.isArray(data)) {
+          throw new Error('Order history response was not an array');
+        }
+
+        setOrders(data.map(order => ({
+          ...order,
+          orderItems: Array.isArray(order.orderItems) ? order.orderItems : []
+        })));
         setLoading(false);
       })
       .catch(err => {
@@ -54,11 +71,15 @@ export const OrderHistory = () => {
     );
   }
 
+  const totalPages = Math.ceil(orders.length / ordersPerPage);
+  const page = Math.min(currentPage, totalPages);
+  const visibleOrders = orders.slice((page - 1) * ordersPerPage, page * ordersPerPage);
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', marginTop: '20px' }}>
       <h3 style={{ margin: '0 0 10px 0', color: '#fff' }}>📋 Your Purchase Records</h3>
       
-      {orders.map(order => (
+      {visibleOrders.map(order => (
         <div key={order.id} style={{ backgroundColor: '#1f2028', border: '1px solid #2e303a', borderRadius: '8px', overflow: 'hidden' }}>
           
           {/* INVOICE HEADER STRIP */}
@@ -69,7 +90,19 @@ export const OrderHistory = () => {
             </div>
             <div>
               <span style={{ color: '#9ca3af', fontSize: '12px', display: 'block', textTransform: 'uppercase', textAlign: 'right' }}>Invoice ID</span>
-              <span style={{ color: '#a78bfa', fontSize: '14px', fontWeight: 'bold' }}>#NXG-{order.id}</span>
+              <span style={{ color: '#06b6d4', fontSize: '14px', fontWeight: 'bold' }}>#NXG-{order.id}</span>
+            </div>
+            <div>
+              <span style={{ color: '#9ca3af', fontSize: '12px', display: 'block', textTransform: 'uppercase', textAlign: 'right' }}>Status</span>
+              <span style={{
+                color: order.status === 'Delivered' ? '#4caf50' : order.status === 'Cancelled' ? '#ef4444' : order.status === 'Shipped' ? '#60a5fa' : order.status === 'Processing' ? '#fbbf24' : '#06b6d4',
+                fontSize: '14px',
+                fontWeight: 'bold',
+                backgroundColor: 'rgba(255,255,255,0.04)',
+                borderRadius: '999px',
+                padding: '6px 10px',
+                display: 'inline-block'
+              }}>{order.status || 'Pending'}</span>
             </div>
             <div>
               <span style={{ color: '#9ca3af', fontSize: '12px', display: 'block', textTransform: 'uppercase', textAlign: 'right' }}>Total Amount Paid</span>
@@ -98,6 +131,43 @@ export const OrderHistory = () => {
 
         </div>
       ))}
+
+      {totalPages > 1 && (
+        <nav aria-label="Purchase history pages" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', flexWrap: 'wrap', paddingTop: '4px' }}>
+          <button
+            type="button"
+            aria-label="Previous purchase history page"
+            disabled={page === 1}
+            onClick={() => setCurrentPage(page - 1)}
+            style={{ backgroundColor: '#1f2028', color: page === 1 ? '#59616d' : '#f3f4f6', border: '1px solid #2e303a', borderRadius: '6px', padding: '8px 12px', cursor: page === 1 ? 'not-allowed' : 'pointer' }}
+          >
+            ←
+          </button>
+
+          {Array.from({ length: totalPages }, (_, index) => index + 1).map(pageNumber => (
+            <button
+              key={pageNumber}
+              type="button"
+              aria-label={`Go to purchase history page ${pageNumber}`}
+              aria-current={pageNumber === page ? 'page' : undefined}
+              onClick={() => setCurrentPage(pageNumber)}
+              style={{ backgroundColor: pageNumber === page ? '#06b6d4' : '#1f2028', color: '#f3f4f6', border: `1px solid ${pageNumber === page ? '#0891b2' : '#2e303a'}`, borderRadius: '6px', minWidth: '34px', padding: '8px 10px', cursor: 'pointer', fontWeight: pageNumber === page ? 'bold' : 'normal' }}
+            >
+              {pageNumber}
+            </button>
+          ))}
+
+          <button
+            type="button"
+            aria-label="Next purchase history page"
+            disabled={page === totalPages}
+            onClick={() => setCurrentPage(page + 1)}
+            style={{ backgroundColor: '#1f2028', color: page === totalPages ? '#59616d' : '#f3f4f6', border: '1px solid #2e303a', borderRadius: '6px', padding: '8px 12px', cursor: page === totalPages ? 'not-allowed' : 'pointer' }}
+          >
+            →
+          </button>
+        </nav>
+      )}
     </div>
   );
 };

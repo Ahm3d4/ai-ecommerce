@@ -21,6 +21,8 @@ namespace EcommerceApi.Models
 
         public DateTime OrderDate { get; set; } = DateTime.UtcNow;
 
+        public string Status { get; set; } = "Pending";
+
         // Relationship: One Order maps to many specific bought items
         public List<OrderItem> OrderItems { get; set; } = new();
     }

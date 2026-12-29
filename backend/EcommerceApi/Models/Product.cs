@@ -24,6 +24,13 @@ namespace EcommerceApi.Models
         [Required]
         public int StockQuantity { get; set; } = 0;
 
+        [Required]
+        [StringLength(50)]
+        public string Category { get; set; } = "Workspace";
+
+        [StringLength(50)]
+        public string? Subcategory { get; set; }
+
         public string ImageUrl { get; set; } = string.Empty;
 
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;

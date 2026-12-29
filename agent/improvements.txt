@@ -1,0 +1,7 @@
+Checkout tests and backend validation ok
+- Assistant checkout confirmation ok
+- Environment-based API URLs
+- Order history UI
+- Structured assistant product cards
+Authentication and CORS hardening
+Reviews, recommendations, and personalization

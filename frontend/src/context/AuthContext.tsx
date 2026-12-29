@@ -1,5 +1,6 @@
-import React, { createContext, useContext, useState, useEffect, type ReactNode } from 'react';
+import React, { createContext, useContext, useState, useEffect } from 'react';
 import { type User, type AuthContextType } from '../types'; // Adjust path based on your folders
+import { API_BASE_URL } from '../config';
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
@@ -9,35 +10,50 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const [balance, setBalance] = useState<number>(0);
     const [isLoading, setIsLoading] = useState<boolean>(true);
 
-    const refreshBalance = () => {
-        const activeToken = token || localStorage.getItem('token');
-        if (!activeToken) return;
-        fetch('http://localhost:5047/api/wallets', {
-      headers: { 'Authorization': `Bearer ${activeToken}`,
-                'Content-Type': 'application/json' }
-    })
-      .then(res => {
-      if (!res.ok) throw new Error("Sync failed");
-      return res.json();
-    })
-      .then(data => setBalance(data.balance))
-      .catch(err => console.error("Failed to sync wallet state:", err));
-    };
-
-    // 1. Unified LocalStorage key constants to eliminate typos
     const TOKEN_KEY = 'authToken';
     const USER_KEY = 'authUser';
 
+    const refreshBalance = (overrideToken?: string) => {
+        const activeToken = overrideToken || token || sessionStorage.getItem(TOKEN_KEY);
+        if (!activeToken) {
+            setBalance(0);
+            return;
+        }
+
+        fetch(`${API_BASE_URL}/wallets`, {
+            headers: {
+                'Authorization': `Bearer ${activeToken}`,
+                'Content-Type': 'application/json'
+            }
+        })
+        .then(res => {
+            if (!res.ok) throw new Error("Sync failed");
+            return res.json();
+        })
+        .then(data => setBalance(Number(data.balance) || 0))
+        .catch(err => {
+            console.error("Failed to sync wallet state:", err);
+            setBalance(0);
+        });
+    };
+
     // Run immediately on boot to check if the user was already logged in
     useEffect(() => {
-        const savedToken = localStorage.getItem(TOKEN_KEY);
-        const savedUser = localStorage.getItem(USER_KEY);
+        const savedToken = sessionStorage.getItem(TOKEN_KEY);
+        const savedUser = sessionStorage.getItem(USER_KEY);
 
         if (savedToken && savedUser) {
-            setToken(savedToken);
-            setUser(JSON.parse(savedUser));
+            try {
+                setToken(savedToken);
+                setUser(JSON.parse(savedUser));
+            } catch {
+                sessionStorage.removeItem(TOKEN_KEY);
+                sessionStorage.removeItem(USER_KEY);
+                setIsLoading(false);
+                return;
+            }
 
-            fetch('http://localhost:5047/api/wallets', {
+            fetch(`${API_BASE_URL}/wallets`, {
       headers: { 
         'Authorization': `Bearer ${savedToken}`,
         'Content-Type': 'application/json'
@@ -64,7 +80,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const login = async (email: string, password: string) => {
         try {
-            const response = await fetch('http://localhost:5047/api/auth/login', {
+            const response = await fetch(`${API_BASE_URL}/auth/login`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ email, password })
@@ -75,12 +91,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             }
 
             const data = await response.json(); // Expected response: { token, user }
-            
+
+            setBalance(0);
             setToken(data.token);
             setUser(data.user);
 
-            localStorage.setItem(TOKEN_KEY, data.token);
-            localStorage.setItem(USER_KEY, JSON.stringify(data.user));
+            sessionStorage.setItem(TOKEN_KEY, data.token);
+            sessionStorage.setItem(USER_KEY, JSON.stringify(data.user));
+            refreshBalance(data.token);
         } catch (error) {
             console.error("Login failed:", error);
             throw error; 
@@ -89,7 +107,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const register = async (email: string, password: string, fullName: string) => {
     try {
-        const response = await fetch('http://localhost:5047/api/auth/register', {
+        const response = await fetch(`${API_BASE_URL}/auth/register`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ email, password, fullName }),
@@ -114,11 +132,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         // 2. If successful, parse the login token package payload
         const data = await response.json();
 
+        setBalance(0);
         setToken(data.token);
         setUser(data.user);
 
-        localStorage.setItem(TOKEN_KEY, data.token);
-        localStorage.setItem(USER_KEY, JSON.stringify(data.user));
+        sessionStorage.setItem(TOKEN_KEY, data.token);
+        sessionStorage.setItem(USER_KEY, JSON.stringify(data.user));
+        refreshBalance(data.token);
     } catch (error) {
         console.error("Registration failed:", error);
         throw error; // Pass it along to Register.tsx to display in the UI banner
@@ -128,9 +148,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const logout = () => {
         setToken(null);
         setUser(null);
+        setBalance(0);
 
-        localStorage.removeItem(TOKEN_KEY);
-        localStorage.removeItem(USER_KEY);
+        sessionStorage.removeItem(TOKEN_KEY);
+        sessionStorage.removeItem(USER_KEY);
     };
 
     // 2. Calculated state: Clean, derivation that stays perfectly in sync with the user state

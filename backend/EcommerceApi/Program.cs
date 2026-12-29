@@ -1,10 +1,14 @@
 using EcommerceApi.Data;
-using EcommerceApi.Services; 
+using EcommerceApi.Models;
+using EcommerceApi.Services;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.AspNetCore.Authentication.JwtBearer; // 🆕 Required for default authentication schemas
-using Microsoft.IdentityModel.Tokens;               // 🆕 Required for symmetric security keys
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.IdentityModel.Tokens;
 using System.Text;
-using EcommerceApi.Middleware; // ◄── Add your namespace reference import
+using System.Threading.RateLimiting;
+using EcommerceApi.Middleware;
 
 namespace EcommerceApi;
 
@@ -14,20 +18,62 @@ public class Program
     {
         var builder = WebApplication.CreateBuilder(args);
 
-        // 1. Get your MySQL connection string from appsettings.Development.json
+        var jwtKey = builder.Configuration["Jwt:Key"];
+        var jwtIssuer = builder.Configuration["Jwt:Issuer"];
+        var jwtAudience = builder.Configuration["Jwt:Audience"];
+        if (string.IsNullOrWhiteSpace(jwtKey) || jwtKey.Length < 32)
+            throw new InvalidOperationException("Jwt:Key must be configured with at least 32 characters.");
+        if (string.IsNullOrWhiteSpace(jwtIssuer) || string.IsNullOrWhiteSpace(jwtAudience))
+            throw new InvalidOperationException("Jwt:Issuer and Jwt:Audience must be configured.");
+
         var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
 
-        // 2. Register your MySQL database context into the application services
+        var serverVersion = new MySqlServerVersion(new Version(8, 0, 36));
         builder.Services.AddDbContext<AppDbContext>(options =>
-            options.UseMySql(connectionString, ServerVersion.AutoDetect(connectionString)));
+            options.UseMySql(
+                connectionString,
+                serverVersion,
+                mySqlOptions => mySqlOptions.EnableRetryOnFailure(
+                    maxRetryCount: 6,
+                    maxRetryDelay: TimeSpan.FromSeconds(5),
+                    errorNumbersToAdd: null
+                )
+            ));
 
-        // Add standard controller services
         builder.Services.AddControllers();
-
-        // 3. REGISTER YOUR DEPENDENCY INJECTION SERVICES HERE
         builder.Services.AddScoped<ITokenService, TokenService>();
+        builder.Services.AddSingleton<IOrderEventQueue, OrderEventQueue>();
+        builder.Services.AddHostedService<OrderProcessingWorker>();
 
-        // 4. 🆕 REGISTER AUTHENTICATION SCHEMES INTO SERVICE CONTAINER
+        var redisConnection = builder.Configuration.GetConnectionString("Redis");
+        if (!string.IsNullOrWhiteSpace(redisConnection))
+        {
+            builder.Services.AddStackExchangeRedisCache(options =>
+            {
+                options.Configuration = redisConnection;
+                options.InstanceName = "Ecommerce:";
+            });
+        }
+        else
+        {
+            builder.Services.AddDistributedMemoryCache();
+        }
+
+        builder.Services.AddRateLimiter(options =>
+        {
+            options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+            options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(httpContext =>
+                RateLimitPartition.GetFixedWindowLimiter(
+                    partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "anonymous",
+                    factory: _ => new FixedWindowRateLimiterOptions
+                    {
+                        AutoReplenishment = true,
+                        PermitLimit = 120,
+                        QueueLimit = 0,
+                        Window = TimeSpan.FromMinutes(1)
+                    }));
+        });
+
         builder.Services.AddAuthentication(options =>
         {
             options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
@@ -39,47 +85,87 @@ public class Program
             options.TokenValidationParameters = new TokenValidationParameters
             {
                 ValidateIssuerSigningKey = true,
-                IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(
-                    builder.Configuration.GetSection("Jwt:Key").Value!)),
-                ValidateIssuer = false,
-                ValidateAudience = false,
-                ClockSkew = TimeSpan.Zero 
+                IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey)),
+                ValidateIssuer = true,
+                ValidIssuer = jwtIssuer,
+                ValidateAudience = true,
+                ValidAudience = jwtAudience,
+                ValidateLifetime = true,
+                ClockSkew = TimeSpan.Zero
             };
         });
 
-        // 5. CONSOLIDATED CORS POLICY: Cleanly handles both potential React development ports
         builder.Services.AddCors(options =>
         {
+            var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()
+                ?? throw new InvalidOperationException("Cors:AllowedOrigins must be configured.");
+
             options.AddPolicy("AllowReactApp", policy =>
             {
-                policy.WithOrigins("http://localhost:5173", "http://localhost:3000") 
-                      .AllowAnyHeader()
-                      .AllowAnyMethod();
+                policy.WithOrigins(allowedOrigins)
+                      .WithHeaders("Authorization", "Content-Type")
+                      .WithMethods("GET", "POST", "PUT", "DELETE", "OPTIONS");
             });
         });
-        
-        // Native OpenAPI documentation
+
         builder.Services.AddOpenApi();
 
         var app = builder.Build();
+
+        using (var scope = app.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            db.Database.Migrate();
+            CatalogSeeder.SeedProducts(db);
+
+            var adminEmail = builder.Configuration["Admin:Email"] ?? Environment.GetEnvironmentVariable("ADMIN_EMAIL");
+            var adminPassword = builder.Configuration["Admin:Password"] ?? Environment.GetEnvironmentVariable("ADMIN_PASSWORD");
+            if (!string.IsNullOrWhiteSpace(adminEmail) && !string.IsNullOrWhiteSpace(adminPassword))
+            {
+                var normalizedEmail = adminEmail.Trim().ToLowerInvariant();
+                if (!db.Users.Any(u => u.Email == normalizedEmail))
+                {
+                    db.Users.Add(new User
+                    {
+                        Email = normalizedEmail,
+                        FullName = builder.Configuration["Admin:FullName"] ?? "Store Administrator",
+                        Password = BCrypt.Net.BCrypt.HashPassword(adminPassword),
+                        Role = "Admin",
+                        Wallet = new Wallet { Balance = 1000.00m }
+                    });
+                    db.SaveChanges();
+                }
+            }
+        }
+
+        app.UseForwardedHeaders(new ForwardedHeadersOptions
+        {
+            ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto
+        });
+
+        app.UseMiddleware<MetricsAndLoggingMiddleware>();
         app.UseMiddleware<ExceptionMiddleware>();
 
-        // Configure the HTTP request pipeline.
         if (app.Environment.IsDevelopment())
         {
             app.MapOpenApi();
+            app.UseHttpsRedirection();
         }
 
-        // ⚠️ CRITICAL PIPELINE SEQUENCE ORDER CHECK
-        app.UseHttpsRedirection();
-
-        // CORS must sit directly below routing utilities but strictly BEFORE authentication/authorization!
         app.UseCors("AllowReactApp");
+        app.UseRateLimiter();
+        app.UseAuthentication();
+        app.UseAuthorization();
 
-        // 6. 🆕 PIPELINE INJECTIONS: Authentication MUST run before Authorization
-        app.UseAuthentication(); // ◄── Identifies WHO is making the request using your 512-bit token
-        app.UseAuthorization();  // ◄── Evaluates IF that identity has permission (e.g., [Authorize] or Admin roles)
-        
+        app.MapGet("/api/health", () => Results.Ok(new
+        {
+            status = "ok",
+            service = "ecommerce-api",
+            instance = Environment.MachineName
+        }));
+        app.MapGet("/api/metrics", () => Results.Text(
+            MetricsAndLoggingMiddleware.GetPrometheusMetrics(),
+            "text/plain; version=0.0.4"));
         app.MapControllers();
 
         app.Run();

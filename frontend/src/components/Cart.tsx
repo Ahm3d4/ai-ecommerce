@@ -3,6 +3,8 @@ import { useState } from 'react';
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
+import { API_BASE_URL } from '../config';
+import { AlertTriangleIcon, CartIcon, SparklesIcon } from './icons';
 
 export const Cart = () => {
   const { cart, removeFromCart, clearCart, getCartTotal } = useCart();
@@ -29,7 +31,7 @@ export const Cart = () => {
     }));
 
     try {
-      const response = await fetch('http://localhost:5047/api/checkout', {
+      const response = await fetch(`${API_BASE_URL}/checkout`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -38,14 +40,18 @@ export const Cart = () => {
         body: JSON.stringify(payload)
       });
 
-      const data = await response.json();
+      const contentType = response.headers.get('content-type') || '';
+      const data = contentType.includes('application/json')
+        ? await response.json()
+        : await response.text();
 
       if (!response.ok) {
-        throw new Error(data.message || data || "Transaction processing failed.");
+        const message = typeof data === 'string' ? data : data.message;
+        throw new Error(message || "Transaction processing failed.");
       }
 
       // Success Cycle
-      setSuccessMessage("🚀 Order placed successfully! Check your hardware inventory profile.");
+      setSuccessMessage("Order placed successfully! Check your hardware inventory profile.");
       clearCart();       // Wipe temporary frontend storage basket clean
       refreshBalance();  // Instantly force global Navbar cash capsule to sync down values
       
@@ -63,7 +69,10 @@ export const Cart = () => {
   if (successMessage) {
     return (
       <div style={{ textAlign: 'center', padding: '40px', backgroundColor: '#1f2028', border: '1px solid #4caf50', borderRadius: '8px' }}>
-        <h2 style={{ color: '#4caf50' }}>{successMessage}</h2>
+        <h2 style={{ color: '#4caf50', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
+          <SparklesIcon size={22} />
+          {successMessage}
+        </h2>
         <p style={{ color: '#9ca3af' }}>Redirecting you back to the hardware hub...</p>
       </div>
     );
@@ -73,7 +82,7 @@ export const Cart = () => {
     return (
       <div style={{ textAlign: 'center', padding: '40px', backgroundColor: '#1f2028', border: '1px solid #2e303a', borderRadius: '8px' }}>
         <h2 style={{ color: '#9ca3af' }}>Your shopping basket is empty</h2>
-        <button onClick={() => navigate('/')} style={{ marginTop: '15px', backgroundColor: '#7c3aed', color: 'white', border: 'none', padding: '10px 20px', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold' }}>
+        <button onClick={() => navigate('/')} style={{ marginTop: '15px', backgroundColor: '#06b6d4', color: 'white', border: 'none', padding: '10px 20px', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold' }}>
           Browse Components
         </button>
       </div>
@@ -85,7 +94,10 @@ export const Cart = () => {
       
       {/* LEFT PANEL: LIST OF CART ITEMS */}
       <div style={{ backgroundColor: '#1f2028', border: '1px solid #2e303a', borderRadius: '8px', padding: '25px' }}>
-        <h3 style={{ margin: '0 0 20px 0', color: '#fff', borderBottom: '1px solid #2e303a', paddingBottom: '10px' }}>🛒 Review Your Basket</h3>
+        <h3 style={{ margin: '0 0 20px 0', color: '#fff', borderBottom: '1px solid #2e303a', paddingBottom: '10px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <CartIcon size={20} />
+          <span>Review Your Basket</span>
+        </h3>
         
         {cart.map(item => (
           <div key={item.product.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '15px 0', borderBottom: '1px solid #16171d' }}>
@@ -124,7 +136,10 @@ export const Cart = () => {
         {/* FINANCIAL GUARD WARNING BANNER */}
         {isWalletInsufficient && (
           <div style={{ backgroundColor: 'rgba(239, 68, 68, 0.1)', border: '1px solid #ef4444', color: '#ef4444', padding: '12px', borderRadius: '6px', fontSize: '13px', margin: '15px 0', lineHeight: '1.4' }}>
-            ⚠️ <strong>Insufficient capital.</strong> You need an extra <strong>${(cartTotal - balance).toFixed(2)}</strong> to fulfill this order payload. Please top up your wallet funds inside your profile dashboard.
+            <div style={{ display: 'flex', alignItems: 'flex-start', gap: '8px' }}>
+              <AlertTriangleIcon size={17} />
+              <span><strong>Insufficient capital.</strong> You need an extra <strong>${(cartTotal - balance).toFixed(2)}</strong> to fulfill this order payload. Please top up your wallet funds inside your profile dashboard.</span>
+            </div>
           </div>
         )}
 

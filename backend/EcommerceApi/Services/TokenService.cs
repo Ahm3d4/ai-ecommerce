@@ -3,7 +3,6 @@ using System.Security.Claims;
 using System.Text;
 using EcommerceApi.Models;
 using Microsoft.IdentityModel.Tokens;
-using Microsoft.VisualBasic;
 
 namespace EcommerceApi.Services
 {
@@ -30,7 +29,12 @@ namespace EcommerceApi.Services
             };
 
             // 2. Grab your secret key string from appsettings.json
-            var keyString = _config["Jwt:Key"] ?? "SuperSecretBackupKeyThatIsLongAndCryptographicallySecure123!";
+            var keyString = _config["Jwt:Key"]
+                ?? throw new InvalidOperationException("Jwt:Key is not configured.");
+            var issuer = _config["Jwt:Issuer"]
+                ?? throw new InvalidOperationException("Jwt:Issuer is not configured.");
+            var audience = _config["Jwt:Audience"]
+                ?? throw new InvalidOperationException("Jwt:Audience is not configured.");
 
             var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(keyString));
             var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha512Signature);
@@ -39,10 +43,10 @@ namespace EcommerceApi.Services
             var tokenDescriptor = new SecurityTokenDescriptor
             {
                 Subject = new ClaimsIdentity(claims),
-                Expires = DateTime.Now.AddDays(7), // Token lasts for 1 week
+                Expires = DateTime.UtcNow.AddDays(7),
                 SigningCredentials = creds,
-                Issuer = _config["Jwt:Issuer"],
-                Audience = _config["Jwt:Audience"]
+                Issuer = issuer,
+                Audience = audience
             };
 
             // 4. Construct and serialize the token string

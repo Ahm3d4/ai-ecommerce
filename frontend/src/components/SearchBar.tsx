@@ -30,7 +30,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({ query, setQuery }) => {
             boxSizing: 'border-box',
             transition: 'border-color 0.2s ease'
           }}
-          onFocus={(e) => e.currentTarget.style.borderColor = '#c084fc'}
+          onFocus={(e) => e.currentTarget.style.borderColor = '#06b6d4'}
           onBlur={(e) => e.currentTarget.style.borderColor = '#2e303a'}
         />
         {query && (

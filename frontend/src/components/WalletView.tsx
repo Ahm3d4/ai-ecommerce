@@ -1,19 +1,29 @@
 // 📁 src/components/WalletView.tsx
 import { useState } from 'react';
 import { useAuth } from '../context/AuthContext'; // ◄── Pull global context
+import { API_BASE_URL } from '../config';
 
 export const WalletView = () => {
   // 🆕 Pull both the global balance AND the refresh trigger from useAuth()
   const { token, balance, refreshBalance } = useAuth(); 
   const [depositAmount, setDepositAmount] = useState<string>('');
+  const [depositMessage, setDepositMessage] = useState<{ text: string; isError: boolean }>({ text: '', isError: false });
 
   const handleDeposit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!token) {
+      setDepositMessage({ text: 'You must be logged in to deposit funds.', isError: true });
+      return;
+    }
+
     const amount = parseFloat(depositAmount);
-    if (isNaN(amount) || amount <= 0) return;
+    if (isNaN(amount) || amount <= 0) {
+      setDepositMessage({ text: 'Enter a valid positive amount.', isError: true });
+      return;
+    }
 
     try {
-      const response = await fetch('http://localhost:5047/api/wallets/deposit', {
+      const response = await fetch(`${API_BASE_URL}/wallets/deposit`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -22,13 +32,20 @@ export const WalletView = () => {
         body: JSON.stringify({ amount })
       });
 
-      if (response.ok) {
-        setDepositAmount('');
-        // 🆕 This triggers the context fetch, which automatically updates BOTH Navbar and WalletView instantly
-        refreshBalance(); 
+      const rawText = await response.text();
+      const data = rawText ? JSON.parse(rawText) : null;
+
+      if (!response.ok) {
+        const message = data?.message || `Deposit failed with status ${response.status}`;
+        setDepositMessage({ text: message, isError: true });
+        return;
       }
-    } catch (err) {
-      console.error("Deposit network error:", err);
+
+      setDepositAmount('');
+      setDepositMessage({ text: 'Deposit successful.', isError: false });
+      refreshBalance(); 
+    } catch (err: any) {
+      setDepositMessage({ text: err?.message || 'Network error while depositing.', isError: true });
     }
   };
 
@@ -58,6 +75,11 @@ export const WalletView = () => {
             Deposit Funds
           </button>
         </form>
+        {depositMessage.text && (
+          <div style={{ marginTop: '10px', color: depositMessage.isError ? '#ef4444' : '#4caf50' }}>
+            {depositMessage.text}
+          </div>
+        )}
       </div>
     </div>
   );

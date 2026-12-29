@@ -1,4 +1,3 @@
-// 📁 Controllers/WalletsController.cs
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Authorization;
 using EcommerceApi.Data;
@@ -10,7 +9,7 @@ namespace EcommerceApi.Controllers
 {
     [ApiController]
     [Route("api/[controller]")]
-    [Authorize] // Must be logged in to touch your wallet
+    [Authorize]
     public class WalletsController : ControllerBase
     {
         private readonly AppDbContext _context;
@@ -20,17 +19,15 @@ namespace EcommerceApi.Controllers
             _context = context;
         }
 
-        private int GetUserIdFromToken() => 
+        private int GetUserIdFromToken() =>
             int.Parse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? "0");
 
-        // 1. GET CURRENT WALLET PROFILE
         [HttpGet]
         public async Task<IActionResult> GetWallet()
         {
             var userId = GetUserIdFromToken();
             var wallet = await _context.Wallets.FirstOrDefaultAsync(w => w.UserId == userId);
 
-            // If a user logs in but doesn't have a wallet row yet, create one on the fly
             if (wallet == null)
             {
                 wallet = new Wallet { UserId = userId, Balance = 0.00m };
@@ -41,31 +38,50 @@ namespace EcommerceApi.Controllers
             return Ok(wallet);
         }
 
-        // 2. DEPOSIT FUNDS
         [HttpPost("deposit")]
-public async Task<IActionResult> DepositFunds([FromBody] DepositDto dto)
-{
-    if (dto.Amount <= 0) return BadRequest("Deposit amount must be positive.");
+        public async Task<IActionResult> DepositFunds([FromBody] DepositDto dto)
+        {
+            if (dto.Amount <= 0)
+                return BadRequest(new { message = "Deposit amount must be positive." });
 
-    var userId = GetUserIdFromToken();
-    
-    // 1. Look for the user's wallet
-    var wallet = await _context.Wallets.FirstOrDefaultAsync(w => w.UserId == userId);
+            var userId = GetUserIdFromToken();
+            var wallet = await _context.Wallets.FirstOrDefaultAsync(w => w.UserId == userId);
 
-    // 2. 🆕 FIX: If it's null, create it on the fly instead of crashing!
-    if (wallet == null)
-    {
-        wallet = new Wallet { UserId = userId, Balance = 0.00m };
-        _context.Wallets.Add(wallet);
-        await _context.SaveChangesAsync(); // Save it first to get an identity ID
-    }
+            if (wallet == null)
+            {
+                wallet = new Wallet { UserId = userId, Balance = 0.00m };
+                _context.Wallets.Add(wallet);
+            }
 
-    // 3. Add the money
-    wallet.Balance += dto.Amount;
-    await _context.SaveChangesAsync();
+            wallet.Balance += dto.Amount;
+            await _context.SaveChangesAsync();
 
-    return Ok(wallet);
-}
+            return Ok(new
+            {
+                message = "Deposit successful.",
+                newBalance = wallet.Balance
+            });
+        }
+
+        [HttpGet("balance")]
+        public async Task<IActionResult> GetBalance()
+        {
+            var userId = User.GetUserId();
+
+            if (userId <= 0)
+                return Unauthorized("User ID not found in token.");
+
+            var wallet = await _context.Wallets.FirstOrDefaultAsync(w => w.UserId == userId);
+
+            if (wallet == null)
+            {
+                wallet = new Wallet { UserId = userId, Balance = 0.00m };
+                _context.Wallets.Add(wallet);
+                await _context.SaveChangesAsync();
+            }
+
+            return Ok(new { balance = wallet.Balance });
+        }
     }
 
     public class DepositDto
